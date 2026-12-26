@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <base target="_top">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>売上ダッシュボード</title>
+  <?!= include('Stylesheet'); ?>
+  <script src="https://www.gstatic.com/charts/loader.js"></script>
+</head>
+<body>
+  <main class="dashboard">
+    <header class="dashboardHeader">
+      <div>
+        <p class="eyebrow">SALES OVERVIEW</p>
+        <h1>売上ダッシュボード</h1>
+      </div>
+      <button id="refreshButton" class="refreshButton" type="button">
+        <span class="refreshIcon" aria-hidden="true">↻</span>
+        月次サマリーを更新
+      </button>
+    </header>
+
+    <section class="summaryGrid" aria-label="売上サマリー">
+      <article class="summaryCard">
+        <p class="summaryLabel">累計売上</p>
+        <p id="totalAmount" class="summaryValue">¥0</p>
+      </article>
+      <article class="summaryCard">
+        <p class="summaryLabel">売上件数</p>
+        <p id="totalCount" class="summaryValue">0 件</p>
+      </article>
+      <article class="summaryCard">
+        <p class="summaryLabel">対象月数</p>
+        <p id="monthCount" class="summaryValue">0 ヶ月</p>
+      </article>
+    </section>
+
+    <section class="chartPanel">
+      <div class="panelHeader">
+        <div>
+          <p class="panelLabel">月別推移</p>
+          <h2>売上合計</h2>
+        </div>
+        <p id="updatedAt" class="updatedAt"></p>
+      </div>
+      <div id="chartArea" class="chartArea">
+        <p class="loadingMessage">データを読み込んでいます...</p>
+      </div>
+    </section>
+
+    <section class="tablePanel">
+      <div class="panelHeader">
+        <div>
+          <p class="panelLabel">MONTHLY DETAIL</p>
+          <h2>月次サマリー</h2>
+        </div>
+      </div>
+      <div class="tableWrap">
+        <table>
+          <thead>
+            <tr>
+              <th>年月</th>
+              <th>売上合計</th>
+              <th>件数</th>
+            </tr>
+          </thead>
+          <tbody id="summaryTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let salesChart = null;
+
+    google.charts.load('current', { packages: ['corechart'] });
+    google.charts.setOnLoadCallback(loadDashboard);
+
+    function loadDashboard() {
+      google.script.run
+        .withSuccessHandler(renderDashboard)
+        .withFailureHandler(renderFailure)
+        .getDashboardData();
+    }
+
+    function renderDashboard(data) {
+      if (!data) {
+        renderFailure('データを取得できませんでした。');
+        return;
+      }
+
+      document.getElementById('totalAmount').textContent = formatCurrency(data.totalAmount);
+      document.getElementById('totalCount').textContent = data.totalCount + ' 件';
+      document.getElementById('monthCount').textContent = data.labels.length + ' ヶ月';
+      document.getElementById('updatedAt').textContent = '更新: ' + formatUpdatedTime(data.updatedAt);
+
+      renderChart(data);
+      renderTable(data);
+      document.getElementById('refreshButton').disabled = false;
+    }
+
+    function renderChart(data) {
+      const chartArea = document.getElementById('chartArea');
+      chartArea.innerHTML = '';
+
+      if (!data.labels.length) {
+        chartArea.innerHTML = '<p class="emptyMessage">表示できる売上データがありません。</p>';
+        return;
+      }
+
+      const rows = [['年月', '売上合計']];
+      data.labels.forEach(function(label, index) {
+        rows.push([label, data.amounts[index]]);
+      });
+
+      const chartData = google.visualization.arrayToDataTable(rows);
+      const options = {
+        title: '',
+        height: 360,
+        chartArea: { left: 72, top: 18, width: '82%', height: '72%' },
+        legend: { position: 'none' },
+        colors: ['#1677ff'],
+        hAxis: { textStyle: { color: '#667085' } },
+        vAxis: {
+          textStyle: { color: '#667085' },
+          format: '¥#,##0',
+          gridlines: { color: '#eef1f4' },
+          minValue: 0
+        },
+        bar: { groupWidth: '58%' }
+      };
+
+      salesChart = new google.visualization.ColumnChart(chartArea);
+      salesChart.draw(chartData, options);
+    }
+
+    function renderTable(data) {
+      const tableBody = document.getElementById('summaryTableBody');
+      tableBody.innerHTML = '';
+
+      if (!data.labels.length) {
+        tableBody.innerHTML = '<tr><td colspan="3" class="emptyCell">データがありません。</td></tr>';
+        return;
+      }
+
+      data.labels.forEach(function(label, index) {
+        const row = document.createElement('tr');
+        row.innerHTML =
+          '<td>' + escapeHtml(label) + '</td>' +
+          '<td class="amountCell">' + formatCurrency(data.amounts[index]) + '</td>' +
+          '<td>' + data.counts[index] + ' 件</td>';
+        tableBody.appendChild(row);
+      });
+    }
+
+    function refreshSummary() {
+      const refreshButton = document.getElementById('refreshButton');
+      refreshButton.disabled = true;
+      refreshButton.classList.add('isLoading');
+
+      google.script.run
+        .withSuccessHandler(function(data) {
+          refreshButton.classList.remove('isLoading');
+          renderDashboard(data);
+        })
+        .withFailureHandler(function(error) {
+          refreshButton.classList.remove('isLoading');
+          refreshButton.disabled = false;
+          renderFailure(error);
+        })
+        .updateMonthlySummary();
+    }
+
+    function renderFailure(error) {
+      const message = typeof error === 'string' ? error : (error && error.message ? error.message : '処理に失敗しました。');
+      document.getElementById('chartArea').innerHTML = '<p class="emptyMessage">' + escapeHtml(message) + '</p>';
+      document.getElementById('refreshButton').disabled = false;
+    }
+
+    function formatCurrency(value) {
+      return '¥' + Number(value || 0).toLocaleString('ja-JP');
+    }
+
+    function formatUpdatedTime(value) {
+      const updatedDate = new Date(value);
+      if (isNaN(updatedDate.getTime())) {
+        return '';
+      }
+      return updatedDate.toLocaleString('ja-JP', {
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit'
+      });
+    }
+
+    function escapeHtml(value) {
+      const element = document.createElement('div');
+      element.textContent = value;
+      return element.innerHTML;
+    }
+
+    document.getElementById('refreshButton').addEventListener('click', refreshSummary);
+  </script>
+</body>
+</html>
